@@ -1,0 +1,664 @@
+openapi: 3.1.0
+info:
+  title: Intel Copilot API
+  description: >
+    Multi-tenant RAG copilot for document ingestion and conversational Q&A.
+    Documents are uploaded, parsed, chunked, embedded, then queried via a
+    retrieval-augmented generation pipeline with citations and grounding verification.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8000
+    description: Local development server
+
+tags:
+  - name: jobs
+    description: Document ingestion and job progress tracking
+  - name: conversations
+    description: Conversation lifecycle management
+  - name: query
+    description: RAG query pipeline
+  - name: system
+    description: System health checks
+
+paths:
+  /ingest:
+    post:
+      tags: [jobs]
+      summary: Ingest a document
+      description: >
+        Upload a file for ingestion. The pipeline extracts content, generates
+        a summary, analyzes structure, chunks, enriches with vision, generates
+        contextual prefixes, and embeds into Qdrant for retrieval.
+      operationId: ingestDocument
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, user_role, primary_use_case, priority]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The document file (PDF, DOCX, PPTX, XLSX)
+                user_role:
+                  $ref: "#/components/schemas/UserRole"
+                primary_use_case:
+                  $ref: "#/components/schemas/PrimaryUseCase"
+                priority:
+                  $ref: "#/components/schemas/Priority"
+                extra_context:
+                  type: string
+                  nullable: true
+                  description: Optional additional context about the document
+                client_id:
+                  type: string
+                  nullable: true
+                  description: Tenant identifier
+                copilot_id:
+                  type: string
+                  nullable: true
+                  description: Copilot instance identifier
+      responses:
+        "200":
+          description: Job created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /job/{job_id}/progress:
+    get:
+      tags: [jobs]
+      summary: Stream job progress (SSE)
+      description: >
+        Server-Sent Events stream that emits progress updates as the ingestion
+        pipeline processes the document. Events include "progress" and
+        "relevance_<decision>" (e.g., relevance_proceed). Stream closes when
+        status reaches "completed" or "failed".
+      operationId: streamJobProgress
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The job ID returned from /ingest
+      responses:
+        "200":
+          description: SSE stream of job progress updates
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/JobProgressPayload"
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-cache
+            Connection:
+              schema:
+                type: string
+                example: keep-alive
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /conversations:
+    post:
+      tags: [conversations]
+      summary: Create a new conversation
+      description: >
+        Creates a new conversation for the given client and copilot.
+        Returns the conversation_id to use in subsequent /query calls.
+      operationId: createConversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConversationRequest"
+      responses:
+        "200":
+          description: Conversation created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateConversationResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /conversations/{conversation_id}/messages:
+    get:
+      tags: [conversations]
+      summary: List conversation messages
+      description: >
+        Returns all messages in a conversation in chronological order.
+        Requires client_id and copilot_id for tenant isolation.
+      operationId: listMessages
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: client_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: copilot_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Messages retrieved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListMessagesResponse"
+        "404":
+          description: Conversation not found or tenant mismatch
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /query:
+    post:
+      tags: [query]
+      summary: Query the copilot
+      description: >
+        Sends a question to the RAG pipeline. The pipeline reformulates the
+        query, routes to relevant documents, performs hybrid search, reranks,
+        generates an answer with citations via Sonnet, and verifies grounding
+        via Haiku. Response may require document picker selection or query
+        clarification before a full answer is returned.
+      operationId: queryDocuments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QueryRequest"
+      responses:
+        "200":
+          description: Query processed successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueryResponse"
+              examples:
+                normalAnswer:
+                  summary: Normal answer with citations
+                  value:
+                    message_id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                    answer: "To configure WPS on the RE335, press the WPS button on the device [1]. The LED will start blinking [2]."
+                    citations:
+                      - chunk_id: "chunk-001"
+                        document_name: "TP-Link RE335 User Guide"
+                        page: 12
+                        section: "WPS Setup"
+                        quote: "Press the WPS button for 1 second"
+                    confidence: "high"
+                    needs_clarification: false
+                    needs_picker: false
+                    picker_candidates: []
+                    latency_ms: 3200
+                    reformulated_query: "How to configure WPS on TP-Link RE335"
+                    query_intent: "procedure"
+                    sub_queries: null
+                pickerNeeded:
+                  summary: Document picker needed
+                  value:
+                    message_id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                    answer: "I found multiple documents that might help. Please select which to search."
+                    citations: []
+                    confidence: "none"
+                    needs_clarification: false
+                    needs_picker: true
+                    picker_candidates:
+                      - document_id: "doc-uuid-1"
+                        name: "TP-Link RE335 User Guide"
+                        short_description: "Wi-Fi range extender setup and configuration manual"
+                      - document_id: "doc-uuid-2"
+                        name: "TP-Link RE500 User Guide"
+                        short_description: "Dual-band range extender installation guide"
+                    latency_ms: 1500
+                    reformulated_query: "WPS configuration"
+                    query_intent: "procedure"
+                    sub_queries: null
+                clarificationNeeded:
+                  summary: Clarification needed
+                  value:
+                    message_id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                    answer: "Could you clarify what you mean? Are you asking about setup or troubleshooting?"
+                    citations: []
+                    confidence: "none"
+                    needs_clarification: true
+                    clarification_question: "Could you clarify what you mean?"
+                    needs_picker: false
+                    picker_candidates: []
+                    latency_ms: 800
+                    reformulated_query: null
+                    query_intent: null
+                    sub_queries: null
+        "404":
+          description: Conversation not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: No documents available for this copilot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /health:
+    get:
+      tags: [system]
+      summary: Health check
+      operationId: healthCheck
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+components:
+  schemas:
+    # ──────────────────────────────────────────────
+    # Enums
+    # ──────────────────────────────────────────────
+
+    UserRole:
+      type: string
+      enum: [founder, recruiter, hiring_manager, operations]
+
+    PrimaryUseCase:
+      type: string
+      enum: [candidate_screening, talent_sourcing, job_description_analysis, pipeline_reporting]
+
+    Priority:
+      type: string
+      enum: [speed, quality, balanced]
+
+    JobStatus:
+      type: string
+      enum: [queued, processing, completed, failed]
+
+    DetectedFormat:
+      type: string
+      enum: [pdf, docx, pptx, xlsx, url, image_only, unsupported]
+
+    RelevanceDecision:
+      type: string
+      enum: [proceed, warn_wait, pause]
+
+    Confidence:
+      type: string
+      enum: [high, medium, low, none]
+
+    QueryIntent:
+      type: string
+      enum: [procedure, specification, warning, troubleshooting, overview, reference, comparison, other]
+
+    # ──────────────────────────────────────────────
+    # Jobs
+    # ──────────────────────────────────────────────
+
+    IngestResponse:
+      type: object
+      required: [job_id, status]
+      properties:
+        job_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          example: queued
+
+    JobProgressPayload:
+      type: object
+      required: [job_id, status, progress, attempt]
+      properties:
+        job_id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+          nullable: true
+        copilot_id:
+          type: string
+          nullable: true
+        goal_input:
+          $ref: "#/components/schemas/GoalInput"
+          nullable: true
+        goal:
+          type: string
+          nullable: true
+        detected_format:
+          $ref: "#/components/schemas/DetectedFormat"
+          nullable: true
+        file_path:
+          type: string
+          nullable: true
+        document_id:
+          type: string
+          format: uuid
+          nullable: true
+        warnings:
+          type: array
+          items:
+            type: string
+          nullable: true
+        status:
+          $ref: "#/components/schemas/JobStatus"
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+        quality_score:
+          type: number
+          nullable: true
+          description: Extraction quality score (0-100)
+        relevance_score:
+          type: number
+          nullable: true
+          description: Document relevance score (0-100)
+        relevance_decision:
+          $ref: "#/components/schemas/RelevanceDecision"
+          nullable: true
+        attempt:
+          type: integer
+        error_message:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    GoalInput:
+      type: object
+      required: [user_role, primary_use_case, priority]
+      properties:
+        user_role:
+          $ref: "#/components/schemas/UserRole"
+        primary_use_case:
+          $ref: "#/components/schemas/PrimaryUseCase"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        extra_context:
+          type: string
+          nullable: true
+
+    # ──────────────────────────────────────────────
+    # Conversations
+    # ──────────────────────────────────────────────
+
+    CreateConversationRequest:
+      type: object
+      required: [client_id, copilot_id]
+      properties:
+        client_id:
+          type: string
+        copilot_id:
+          type: string
+        user_id:
+          type: string
+          nullable: true
+        title:
+          type: string
+          nullable: true
+
+    CreateConversationResponse:
+      type: object
+      required: [conversation_id, client_id, copilot_id, created_at]
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+        copilot_id:
+          type: string
+        user_id:
+          type: string
+          nullable: true
+        title:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    ListMessagesResponse:
+      type: object
+      required: [conversation_id, messages]
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/MessageSummary"
+
+    MessageSummary:
+      type: object
+      required: [message_id, role, content, created_at]
+      properties:
+        message_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+          description: Message text. Assistant messages may contain markdown and [N] citation markers.
+        citations:
+          type: array
+          default: []
+          items:
+            $ref: "#/components/schemas/Citation"
+        confidence:
+          $ref: "#/components/schemas/Confidence"
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    # ──────────────────────────────────────────────
+    # Query
+    # ──────────────────────────────────────────────
+
+    QueryRequest:
+      type: object
+      required: [query, conversation_id, client_id, copilot_id]
+      properties:
+        query:
+          type: string
+          description: The user's question
+        conversation_id:
+          type: string
+          format: uuid
+          description: Conversation ID from POST /conversations
+        client_id:
+          type: string
+        copilot_id:
+          type: string
+        user_id:
+          type: string
+          nullable: true
+        document_ids:
+          type: array
+          nullable: true
+          items:
+            type: string
+            format: uuid
+          description: >
+            Optional list of document IDs to search. Used after document
+            picker selection. If null, the routing step selects documents
+            automatically.
+
+    QueryResponse:
+      type: object
+      required: [message_id, answer, citations, confidence, latency_ms]
+      properties:
+        message_id:
+          type: string
+          format: uuid
+          description: The saved assistant message ID
+        answer:
+          type: string
+          description: >
+            Markdown-formatted answer. Contains inline citation markers
+            like [1], [2] that map to the citations array (1-indexed in
+            text, 0-indexed in array).
+        citations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Citation"
+        confidence:
+          $ref: "#/components/schemas/Confidence"
+          description: >
+            Grounding confidence. "high" means all claims are supported
+            by cited chunks. "none" means grounding was skipped or the
+            response is a clarification/picker.
+        needs_clarification:
+          type: boolean
+          default: false
+          description: >
+            True when the query is too vague. The answer field contains
+            the clarification question. User should rephrase and re-submit.
+        clarification_question:
+          type: string
+          nullable: true
+        needs_picker:
+          type: boolean
+          default: false
+          description: >
+            True when routing is ambiguous. The picker_candidates field
+            contains documents to choose from. Re-submit the same query
+            with document_ids after user selection.
+        picker_candidates:
+          type: array
+          default: []
+          items:
+            $ref: "#/components/schemas/DocumentCandidate"
+        latency_ms:
+          type: integer
+          description: Total pipeline latency in milliseconds
+        reformulated_query:
+          type: string
+          nullable: true
+          description: "[Debug] The reformulated version of the user's query"
+        query_intent:
+          type: string
+          nullable: true
+          description: "[Debug] Detected intent(s), comma-separated if decomposed"
+        sub_queries:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: "[Debug] Sub-queries if the query was decomposed"
+
+    Citation:
+      type: object
+      required: [chunk_id, document_name, page]
+      properties:
+        chunk_id:
+          type: string
+        document_name:
+          type: string
+          description: Display name of the source document
+        page:
+          type: integer
+          description: Page number in the source document
+        section:
+          type: string
+          nullable: true
+          description: Section heading from the document hierarchy
+        quote:
+          type: string
+          nullable: true
+          description: Relevant excerpt from the source chunk
+
+    DocumentCandidate:
+      type: object
+      required: [document_id, name, short_description]
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: Document display name
+        short_description:
+          type: string
+          description: One-sentence description of the document
+
+    # ──────────────────────────────────────────────
+    # Common
+    # ──────────────────────────────────────────────
+
+    ErrorResponse:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+          description: Human-readable error message
