@@ -8,6 +8,7 @@ from models.chunking import AssembledChunk
 from services.claude import request_structured_output, resolve_provider_request
 from services.embedding import embed_queries
 from utils.config import Settings, get_settings
+from utils.qdrant import copilot_collection_name
 
 logger = logging.getLogger(__name__)
 
@@ -95,9 +96,10 @@ async def evaluate_retrieval_quality(
     query_vectors = await embed_queries(query_texts)
 
     logger.info("Eval attempt %d: searching Qdrant for matches", attempt)
+    collection = copilot_collection_name(copilot_id) if copilot_id else None
     eval_pairs: list[EvalPair] = []
     search_tasks = [
-        _search_qdrant(vec, document_id) for vec in query_vectors
+        _search_qdrant(vec, document_id, collection_name=collection) for vec in query_vectors
     ]
     search_results = await asyncio.gather(*search_tasks)
 
@@ -181,8 +183,12 @@ async def _search_qdrant(
     query_vector: list[float],
     document_id: str,
     top_k: int = 3,
+    collection_name: str | None = None,
 ) -> list[str]:
     settings = get_settings()
+    if not collection_name:
+        raise ValueError("collection_name is required for _search_qdrant")
+    target_collection = collection_name
 
     def _do_search() -> list[str]:
         from qdrant_client import QdrantClient
@@ -194,7 +200,7 @@ async def _search_qdrant(
             timeout=60,
         )
         results = client.query_points(
-            collection_name=settings.qdrant_collection_name,
+            collection_name=target_collection,
             query=query_vector,
             using="dense",
             query_filter=Filter(

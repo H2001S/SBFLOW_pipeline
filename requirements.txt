@@ -1,3 +1,4 @@
+cryptography>=42.0.0
 fastembed>=0.8.0
 fastapi>=0.115.0
 httpx>=0.27.0
@@ -5,6 +6,7 @@ llama-parse>=0.6.94
 pillow>=12.0.0
 pydantic-settings>=2.3.0
 pymupdf>=1.27.2
+PyJWT>=2.8.0
 python-docx>=1.2.0
 python-magic-standalone>=0.4.28
 python-multipart>=0.0.9

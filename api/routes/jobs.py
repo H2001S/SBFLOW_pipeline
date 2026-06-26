@@ -7,10 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
+from models.auth import CurrentUser
 from models.goal import GoalInput
 from models.job import IngestResponse, JobProgressPayload
 from services.documents import compute_unique_display_name, find_duplicate_document
 from services.jobs import create_job, fetch_job, process_job, stream_job_progress
+from utils.auth import get_current_user, verify_copilot_access
 
 logger = logging.getLogger(__name__)
 
@@ -20,12 +22,18 @@ router = APIRouter(tags=["jobs"])
 @router.post("/ingest", response_model=IngestResponse)
 async def ingest_document(
     background_tasks: BackgroundTasks,
+    user: CurrentUser = Depends(get_current_user),
     file: UploadFile = File(...),
     goal_input: Annotated[GoalInput, Depends(GoalInput.as_form)] = ...,
-    client_id: str | None = Form(default=None),
     copilot_id: str | None = Form(default=None),
 ) -> IngestResponse:
+    client_id = str(user.client_id)
+
     try:
+        # Verify copilot belongs to user's client
+        if copilot_id:
+            await verify_copilot_access(copilot_id, user.client_id)
+
         file_bytes = await file.read()
         await file.seek(0)
         file_name = file.filename or "upload.bin"
@@ -75,6 +83,8 @@ async def ingest_document(
             display_name=display_name,
             content_hash=content_hash,
         )
+    except HTTPException:
+        raise
     except Exception as exc:  # pragma: no cover - network/service failure
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

@@ -32,6 +32,7 @@ from models.retrieval import (
 )
 from services.embedding import embed_queries, embed_queries_sparse
 from utils.config import get_settings
+from utils.qdrant import copilot_collection_name
 
 logger = logging.getLogger(__name__)
 
@@ -43,18 +44,17 @@ FINAL_LIMIT = 20
 
 def _build_filter(
     client_id: str,
-    copilot_id: str,
     document_ids: list[UUID],
 ) -> Filter:
     """Build the Qdrant filter for tenant + document scoping.
 
+    copilot_id filtering is implicit via the per-copilot collection.
     Filters are stored on the payload as strings, so UUIDs must be stringified.
     """
     document_id_strs = [str(doc_id) for doc_id in document_ids]
 
     must_conditions: list[Any] = [
         FieldCondition(key="client_id", match=MatchValue(value=client_id)),
-        FieldCondition(key="copilot_id", match=MatchValue(value=copilot_id)),
     ]
 
     if document_id_strs:
@@ -125,8 +125,8 @@ async def _search_one_query(
     *,
     query_text: str,
     client_id: str,
-    copilot_id: str,
     document_ids: list[UUID],
+    collection_name: str,
     source_sub_query: str | None = None,
 ) -> list[RetrievedChunk]:
     """Run hybrid search for a single query against Qdrant.
@@ -151,7 +151,7 @@ async def _search_one_query(
     dense_vector = dense_results[0]
     sparse_indices, sparse_values = sparse_results[0]
 
-    qdrant_filter = _build_filter(client_id, copilot_id, document_ids)
+    qdrant_filter = _build_filter(client_id, document_ids)
 
     def _query() -> Any:
         client = QdrantClient(
@@ -183,7 +183,7 @@ async def _search_one_query(
             )
 
         return client.query_points(
-            collection_name=settings.qdrant_collection_name,
+            collection_name=collection_name,
             prefetch=prefetches,
             query=FusionQuery(fusion=Fusion.RRF),
             limit=FINAL_LIMIT,
@@ -261,6 +261,8 @@ async def hybrid_search(
         logger.warning("hybrid_search called with empty document_ids list")
         return []
 
+    collection = copilot_collection_name(copilot_id)
+
     if reformulated.type == "single":
         if not reformulated.reformulated_query:
             logger.warning("Single-type query has no reformulated_query text")
@@ -268,8 +270,8 @@ async def hybrid_search(
         return await _search_one_query(
             query_text=reformulated.reformulated_query,
             client_id=client_id,
-            copilot_id=copilot_id,
             document_ids=document_ids,
+            collection_name=collection,
             source_sub_query=None,
         )
 
@@ -283,8 +285,8 @@ async def hybrid_search(
         _search_one_query(
             query_text=sq.query,
             client_id=client_id,
-            copilot_id=copilot_id,
             document_ids=document_ids,
+            collection_name=collection,
             source_sub_query=sq.query,
         )
         for sq in sub_queries

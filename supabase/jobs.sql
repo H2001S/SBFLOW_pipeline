@@ -240,3 +240,96 @@ begin
     end if;
 end
 $$;
+
+-- ============================================================
+-- Auth / tenancy tables
+-- ============================================================
+
+create table if not exists public.clients (
+    client_id uuid primary key default gen_random_uuid(),
+    name text not null,
+    created_at timestamptz not null default timezone('utc', now())
+);
+
+create table if not exists public.profiles (
+    id uuid primary key references auth.users(id) on delete cascade,
+    client_id uuid not null references public.clients(client_id) on delete cascade,
+    role text not null default 'member'
+        check (role in ('owner', 'member')),
+    email text,
+    created_at timestamptz not null default timezone('utc', now())
+);
+
+create table if not exists public.copilots (
+    copilot_id uuid primary key default gen_random_uuid(),
+    client_id uuid not null references public.clients(client_id) on delete cascade,
+    name text not null,
+    created_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_profiles_client_id on public.profiles(client_id);
+create index if not exists idx_copilots_client_id on public.copilots(client_id);
+
+alter table public.clients enable row level security;
+alter table public.profiles enable row level security;
+alter table public.copilots enable row level security;
+
+do $$
+begin
+    if not exists (
+        select 1
+        from pg_policies
+        where schemaname = 'public'
+          and tablename = 'clients'
+          and policyname = 'service-role-can-manage-clients'
+    ) then
+        create policy "service-role-can-manage-clients"
+        on public.clients
+        as permissive
+        for all
+        to service_role
+        using (true)
+        with check (true);
+    end if;
+end
+$$;
+
+do $$
+begin
+    if not exists (
+        select 1
+        from pg_policies
+        where schemaname = 'public'
+          and tablename = 'profiles'
+          and policyname = 'service-role-can-manage-profiles'
+    ) then
+        create policy "service-role-can-manage-profiles"
+        on public.profiles
+        as permissive
+        for all
+        to service_role
+        using (true)
+        with check (true);
+    end if;
+end
+$$;
+
+do $$
+begin
+    if not exists (
+        select 1
+        from pg_policies
+        where schemaname = 'public'
+          and tablename = 'copilots'
+          and policyname = 'service-role-can-manage-copilots'
+    ) then
+        create policy "service-role-can-manage-copilots"
+        on public.copilots
+        as permissive
+        for all
+        to service_role
+        using (true)
+        with check (true);
+    end if;
+end
+$$;
