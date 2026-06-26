@@ -100,8 +100,15 @@ async def embed_and_store_vectors(
     if not chunks:
         return
 
-    from utils.qdrant import ensure_documents_collection
-    ensure_documents_collection()
+    from utils.qdrant import copilot_collection_name, ensure_collection
+
+    copilot_id = doc_context.copilot_id if doc_context else None
+    if not copilot_id:
+        logger.warning("No copilot_id in doc_context, skipping embedding")
+        return
+
+    collection = copilot_collection_name(copilot_id)
+    ensure_collection(collection)
 
     texts = [
         f"{chunk.contextual_prefix}\n\n{chunk.text}" if chunk.contextual_prefix
@@ -109,7 +116,7 @@ async def embed_and_store_vectors(
         for chunk in chunks
     ]
 
-    await _delete_existing_points(document_id)
+    await _delete_existing_points(document_id, collection_name=collection)
 
     # Compute dense vectors (Cohere) and sparse vectors (SPLADE) in parallel
     dense_task = _compute_all_dense(texts)
@@ -124,6 +131,7 @@ async def embed_and_store_vectors(
         embedded_texts=texts,
         document_id=document_id,
         doc_context=doc_context,
+        collection_name=collection,
     )
 
 
@@ -223,7 +231,7 @@ async def _call_cohere_embed(
         )
 
 
-async def _delete_existing_points(document_id: str) -> None:
+async def _delete_existing_points(document_id: str, *, collection_name: str) -> None:
     settings = get_settings()
     from qdrant_client import QdrantClient
     from qdrant_client.models import Filter, FieldCondition, MatchValue
@@ -235,7 +243,7 @@ async def _delete_existing_points(document_id: str) -> None:
             timeout=120,
         )
         client.delete(
-            collection_name=settings.qdrant_collection_name,
+            collection_name=collection_name,
             points_selector=Filter(
                 must=[
                     FieldCondition(
@@ -257,6 +265,7 @@ async def _upsert_qdrant_points(
     embedded_texts: list[str],
     document_id: str,
     doc_context: EmbeddingDocumentContext | None = None,
+    collection_name: str,
 ) -> None:
     settings = get_settings()
     from qdrant_client import QdrantClient
@@ -340,7 +349,7 @@ async def _upsert_qdrant_points(
         upsert_batch_size = 100
         for i in range(0, len(points), upsert_batch_size):
             client.upsert(
-                collection_name=settings.qdrant_collection_name,
+                collection_name=collection_name,
                 points=points[i : i + upsert_batch_size],
             )
 

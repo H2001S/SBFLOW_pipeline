@@ -131,6 +131,12 @@ class AssembledContext(BaseModel):
 # Step 8-9 — Answer generation outputs
 # ============================================================
 
+class CitationImage(BaseModel):
+    """A signed image URL attached to a citation."""
+    url: str
+    description: Optional[str] = None
+
+
 class Citation(BaseModel):
     """A citation linking an answer claim to a source chunk."""
     chunk_id: str
@@ -138,6 +144,7 @@ class Citation(BaseModel):
     page: int
     section: Optional[str] = None
     quote: Optional[str] = None  # Optional excerpt from the chunk
+    image_urls: list[CitationImage] = Field(default_factory=list)
 
 
 class GeneratedAnswer(BaseModel):
@@ -164,8 +171,8 @@ class QueryRequest(BaseModel):
     """POST /query request body."""
     query: str
     conversation_id: UUID
-    client_id: str
     copilot_id: str
+    client_id: Optional[str] = None  # Set by auth middleware, not from request
     user_id: Optional[str] = None
     
     # Optional: user picked specific documents (overrides routing)

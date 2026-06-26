@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 logging.basicConfig(
     level=logging.INFO,
@@ -10,14 +11,14 @@ logging.basicConfig(
 )
 
 from api.routes.conversations import router as conversations_router
+from api.routes.copilots import router as copilots_router
 from api.routes.jobs import router as jobs_router
 from api.routes.query import router as query_router
-from utils.qdrant import ensure_documents_collection
+import os
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    ensure_documents_collection()
     yield
 
 
@@ -26,7 +27,16 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(jobs_router)
+app.include_router(copilots_router)
 app.include_router(conversations_router)
 app.include_router(query_router)
 

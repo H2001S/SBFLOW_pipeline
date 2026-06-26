@@ -20,6 +20,7 @@ from models.retrieval import (
     ReformulatedQuery,
     RoutingDecision,
 )
+from services.traces import write_query_trace
 from services.retriever.assembly import assemble_context
 from services.retriever.conversations import (
     load_conversation_history,
@@ -34,6 +35,7 @@ from services.retriever.routing import route_documents
 from services.retriever.search import hybrid_search
 
 logger = logging.getLogger(__name__)
+
 
 
 async def process_query(request: QueryRequest) -> QueryResponse:
@@ -84,6 +86,7 @@ async def process_query(request: QueryRequest) -> QueryResponse:
         # ============================================================
         # Step 3 — Route documents (skip if user provided document_ids)
         # ============================================================
+        routing = None
         if request.document_ids:
             document_ids = request.document_ids
         else:
@@ -220,6 +223,28 @@ async def process_query(request: QueryRequest) -> QueryResponse:
             latency_ms=latency_ms,
         )
 
+        retried = not grounding.is_grounded or generated.answer.startswith("I couldn't reliably")
+
+        write_query_trace(
+            conversation_id=str(request.conversation_id),
+            query=request.query,
+            client_id=request.client_id,
+            copilot_id=request.copilot_id,
+            reformulated=reformulated,
+            routing=routing if not request.document_ids else None,
+            document_ids=document_ids,
+            raw_chunks=raw_chunks,
+            reranked_chunks=reranked,
+            expanded_chunks=expanded,
+            context=context,
+            generated=generated,
+            grounding=grounding,
+            final_answer=grounding.final_answer,
+            confidence=grounding.confidence,
+            latency_ms=latency_ms,
+            retried=retried,
+        )
+
         return QueryResponse(
             message_id=UUID(assistant_msg["message_id"]),
             answer=grounding.final_answer,
@@ -236,6 +261,14 @@ async def process_query(request: QueryRequest) -> QueryResponse:
         )
     except Exception as exc:
         logger.exception("Pipeline failed for conversation %s", request.conversation_id)
+        write_query_trace(
+            conversation_id=str(request.conversation_id),
+            query=request.query,
+            client_id=request.client_id,
+            copilot_id=request.copilot_id,
+            error_message=str(exc)[:500],
+            latency_ms=_elapsed_ms(start_time),
+        )
         await save_message(
             conversation_id=request.conversation_id,
             role="assistant",
@@ -292,6 +325,7 @@ async def process_query_streaming(
             }
             return
 
+        routing = None
         if request.document_ids:
             document_ids = request.document_ids
         else:
@@ -426,7 +460,6 @@ async def process_query_streaming(
             latency_ms=latency_ms,
         )
 
-        # Serialize citations for SSE
         final_citations = []
         for c in grounding.final_citations:
             if hasattr(c, "model_dump"):
@@ -438,6 +471,10 @@ async def process_query_streaming(
             else:
                 final_citations.append({"chunk_id": str(c)})
 
+        retried = not grounding.is_grounded or generated.answer.startswith("I couldn't reliably")
+
+        # Yield done BEFORE writing trace — trace file writes trigger
+        # watchfiles/uvicorn reload which would kill the SSE connection.
         yield {
             "type": "done",
             "message_id": assistant_msg["message_id"],
@@ -450,8 +487,36 @@ async def process_query_streaming(
             "sub_queries": _sub_queries_strings(reformulated),
         }
 
+        write_query_trace(
+            conversation_id=str(request.conversation_id),
+            query=request.query,
+            client_id=request.client_id,
+            copilot_id=request.copilot_id,
+            reformulated=reformulated,
+            routing=routing,
+            document_ids=document_ids,
+            raw_chunks=raw_chunks,
+            reranked_chunks=reranked,
+            expanded_chunks=expanded,
+            context=context,
+            generated=generated,
+            grounding=grounding,
+            final_answer=grounding.final_answer,
+            confidence=grounding.confidence,
+            latency_ms=latency_ms,
+            retried=retried,
+        )
+
     except Exception as exc:
         logger.exception("Streaming pipeline failed for conversation %s", request.conversation_id)
+        write_query_trace(
+            conversation_id=str(request.conversation_id),
+            query=request.query,
+            client_id=request.client_id,
+            copilot_id=request.copilot_id,
+            error_message=str(exc)[:500],
+            latency_ms=_elapsed_ms(start_time),
+        )
         await save_message(
             conversation_id=request.conversation_id,
             role="assistant",

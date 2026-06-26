@@ -30,7 +30,6 @@ class Settings(BaseSettings):
     mineru_poll_interval_seconds: float = 1.5
     llamaparse_key: str = ""
     supabase_storage_bucket: str = "documents"
-    qdrant_collection_name: str = "documents"
     qdrant_vector_size: int = 1024
     supabase_signed_url_ttl: int = 604800
     document_context_chars: int = 18000
@@ -70,6 +69,9 @@ class Settings(BaseSettings):
     openrouter_grounding_model: str = "anthropic/claude-haiku-4.5"
     run_trace_enabled: bool = True
     run_trace_dir: str = "run_traces"
+    query_trace_enabled: bool = True
+    query_trace_dir: str = "query_traces"
+    supabase_jwt_audience: str = "authenticated"
 
     model_config = SettingsConfigDict(
         env_file=".env",

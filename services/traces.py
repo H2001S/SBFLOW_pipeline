@@ -109,6 +109,154 @@ def write_job_trace(
     return run_dir
 
 
+def write_query_trace(
+    *,
+    conversation_id: str,
+    query: str,
+    client_id: str | None = None,
+    copilot_id: str | None = None,
+    reformulated: Any | None = None,
+    routing: Any | None = None,
+    document_ids: list | None = None,
+    raw_chunks: list | None = None,
+    reranked_chunks: list | None = None,
+    expanded_chunks: list | None = None,
+    context: Any | None = None,
+    generated: Any | None = None,
+    grounding: Any | None = None,
+    final_answer: str | None = None,
+    confidence: str | None = None,
+    latency_ms: int | None = None,
+    error_message: str | None = None,
+    retried: bool = False,
+) -> Path | None:
+    """Write a full query trace to disk for debugging retrieval quality."""
+    settings = get_settings()
+    if not settings.query_trace_enabled:
+        return None
+
+    trace_root = _resolve_query_trace_root(settings)
+    ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    run_dir = trace_root / conversation_id / ts
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── summary.json — one-file overview ──
+    summary: dict[str, Any] = {
+        "conversation_id": conversation_id,
+        "query": query,
+        "client_id": client_id,
+        "copilot_id": copilot_id,
+        "latency_ms": latency_ms,
+        "confidence": confidence,
+        "final_answer": final_answer,
+        "retried_generation": retried,
+        "error": error_message,
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+
+    if reformulated is not None:
+        dump = reformulated.model_dump(mode="json") if hasattr(reformulated, "model_dump") else reformulated
+        summary["reformulation"] = {
+            "type": dump.get("type"),
+            "intent": dump.get("intent"),
+            "language": dump.get("language"),
+            "reformulated_query": dump.get("reformulated_query"),
+            "sub_queries": [sq.get("query") for sq in dump.get("sub_queries", [])] if dump.get("sub_queries") else None,
+        }
+        _write_json(run_dir / "reformulation.json", dump)
+
+    if routing is not None:
+        dump = routing.model_dump(mode="json") if hasattr(routing, "model_dump") else routing
+        summary["routing"] = {
+            "action": dump.get("action"),
+            "document_count": len(dump.get("document_ids", [])),
+            "candidate_count": len(dump.get("candidates", [])),
+        }
+        _write_json(run_dir / "routing.json", dump)
+    elif document_ids is not None:
+        summary["routing"] = {
+            "action": "user_provided",
+            "document_ids": [str(d) for d in document_ids],
+        }
+
+    if raw_chunks is not None:
+        chunks_data = [c.model_dump(mode="json") if hasattr(c, "model_dump") else c for c in raw_chunks]
+        summary["search"] = {
+            "raw_chunk_count": len(raw_chunks),
+        }
+        _write_json(run_dir / "search_chunks.json", chunks_data)
+
+    if reranked_chunks is not None:
+        chunks_data = [c.model_dump(mode="json") if hasattr(c, "model_dump") else c for c in reranked_chunks]
+        summary["reranking"] = {
+            "reranked_count": len(reranked_chunks),
+            "scores": [
+                {
+                    "chunk_id": c.get("chunk_id", "?") if isinstance(c, dict) else getattr(c, "chunk_id", "?"),
+                    "rerank_score": c.get("rerank_score") if isinstance(c, dict) else getattr(c, "rerank_score", None),
+                    "boosted_score": c.get("boosted_score") if isinstance(c, dict) else getattr(c, "boosted_score", None),
+                }
+                for c in (reranked_chunks if isinstance(reranked_chunks[0], dict) else [ch.model_dump(mode="json") for ch in reranked_chunks])
+            ] if reranked_chunks else [],
+        }
+        _write_json(run_dir / "reranked_chunks.json", chunks_data)
+
+    if expanded_chunks is not None:
+        chunks_data = [c.model_dump(mode="json") if hasattr(c, "model_dump") else c for c in expanded_chunks]
+        neighbor_count = sum(1 for c in expanded_chunks if (getattr(c, "is_neighbor", False) if hasattr(c, "is_neighbor") else (c.get("is_neighbor", False) if isinstance(c, dict) else False)))
+        summary["expansion"] = {
+            "expanded_count": len(expanded_chunks),
+            "neighbor_count": neighbor_count,
+        }
+        _write_json(run_dir / "expanded_chunks.json", chunks_data)
+
+    if context is not None:
+        ctx_data = {
+            "system_prompt": context.system_prompt if hasattr(context, "system_prompt") else None,
+            "user_prompt": context.user_prompt if hasattr(context, "user_prompt") else None,
+            "estimated_tokens": context.estimated_tokens if hasattr(context, "estimated_tokens") else None,
+            "chunk_id_map_size": len(context.chunk_id_map) if hasattr(context, "chunk_id_map") else None,
+        }
+        summary["assembly"] = {
+            "estimated_tokens": ctx_data["estimated_tokens"],
+            "chunk_ids_in_context": ctx_data["chunk_id_map_size"],
+        }
+        _write_json(run_dir / "assembled_context.json", ctx_data)
+
+    if generated is not None:
+        dump = generated.model_dump(mode="json") if hasattr(generated, "model_dump") else generated
+        summary["generation"] = {
+            "answer_length": len(dump.get("answer", "")),
+            "citation_count": len(dump.get("citations", [])),
+            "used_chunk_ids": dump.get("used_chunk_ids", []),
+        }
+        _write_json(run_dir / "generation.json", dump)
+
+    if grounding is not None:
+        dump = grounding.model_dump(mode="json") if hasattr(grounding, "model_dump") else grounding
+        summary["grounding"] = {
+            "is_grounded": dump.get("is_grounded"),
+            "confidence": dump.get("confidence"),
+            "ungrounded_claims": dump.get("ungrounded_claims", []),
+        }
+        _write_json(run_dir / "grounding.json", dump)
+
+    _write_json(run_dir / "summary.json", summary)
+
+    if error_message:
+        (run_dir / "error.txt").write_text(error_message, encoding="utf-8")
+
+    return run_dir
+
+
+def _resolve_query_trace_root(settings: Settings) -> Path:
+    configured = Path(settings.query_trace_dir)
+    if configured.is_absolute():
+        return configured
+    repo_root = Path(__file__).resolve().parent.parent
+    return repo_root / configured
+
+
 def _resolve_trace_root(settings: Settings) -> Path:
     configured = Path(settings.run_trace_dir)
     if configured.is_absolute():
