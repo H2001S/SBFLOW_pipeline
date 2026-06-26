@@ -19,6 +19,14 @@ import os
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    from services.embedding import _get_sparse_model
+    from utils.config import get_settings
+
+    settings = get_settings()
+    if settings.embedding_enabled:
+        logging.info("Pre-loading sparse embedding model at startup...")
+        await _get_sparse_model()
+        logging.info("Sparse embedding model ready")
     yield
 
 
