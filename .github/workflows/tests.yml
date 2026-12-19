@@ -1,0 +1,32 @@
+name: tests
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      # Integration tests hit Cohere / Anthropic / Qdrant and cost money —
+      # they are excluded here and run locally against real credentials.
+      - name: Run unit tests
+        run: pytest -q -m "not integration"
+        env:
+          RUN_TRACE_ENABLED: "false"
