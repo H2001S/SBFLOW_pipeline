@@ -21,7 +21,7 @@ FastAPI scaffold for document ingestion jobs backed by Supabase Storage, Supabas
 source myenv/bin/activate
 cp .env.example .env   # fill in your credentials
 pip install hf_transfer
-export HF_TOKEN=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
+export HF_TOKEN=
 python scripts/setup.py   # installs deps + downloads ML models
 uvicorn api.main:app --reload
 ```
