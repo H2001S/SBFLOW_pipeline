@@ -13,7 +13,19 @@ def test_healthcheck() -> None:
 
 
 def test_routes_are_registered() -> None:
-    paths = {route.path for route in app.routes}
-    assert "/ingest" in paths
-    assert "/job/{job_id}/progress" in paths
+    """Assert against the OpenAPI schema rather than app.routes.
 
+    Newer FastAPI wraps included routers in _IncludedRouter objects that carry
+    no .path attribute, so walking app.routes is version-fragile. The schema is
+    the public contract and is what the frontend generates its client from.
+    """
+    paths = app.openapi()["paths"].keys()
+    for expected in (
+        "/ingest",
+        "/job/{job_id}/progress",
+        "/query",
+        "/query/stream",
+        "/copilots",
+        "/conversations",
+    ):
+        assert expected in paths, f"{expected} is not exposed in the OpenAPI schema"

@@ -32,24 +32,27 @@ TEST_DOCUMENT_ID = os.getenv("TEST_DOCUMENT_ID", "")
 
 
 def test_build_filter_basic():
+    """client_id plus a document_id match. Copilot scoping is implicit in the
+    per-copilot collection, so it is no longer a filter condition."""
     f = _build_filter(
         client_id="acme",
-        copilot_id="copilot1",
         document_ids=[UUID("12345678-1234-5678-1234-567812345678")],
     )
     assert f.must is not None
-    assert len(f.must) == 3
+    assert len(f.must) == 2
+    assert f.must[0].key == "client_id"
+    assert f.must[1].key == "document_id"
 
 
 def test_build_filter_empty_document_ids():
-    """When document_ids is empty, only client/copilot conditions are added."""
+    """When document_ids is empty, only the client condition is added."""
     f = _build_filter(
         client_id="acme",
-        copilot_id="copilot1",
         document_ids=[],
     )
     assert f.must is not None
-    assert len(f.must) == 2
+    assert len(f.must) == 1
+    assert f.must[0].key == "client_id"
 
 
 def test_payload_to_chunk_basic():

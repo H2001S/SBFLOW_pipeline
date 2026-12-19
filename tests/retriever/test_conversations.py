@@ -9,6 +9,10 @@ from models.conversation import ConversationNotFoundError
 from services.retriever.conversations import load_conversation_history
 from utils.supabase import get_supabase_client
 
+# Every test here inserts into and reads from live Supabase tables, so the
+# whole module is integration-only and is excluded from the default run.
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
 def supabase():

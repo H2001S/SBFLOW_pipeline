@@ -28,6 +28,7 @@ from services.claude import (
 
 def testresolve_provider_request_prefers_openrouter_when_key_is_present() -> None:
     settings = SimpleNamespace(
+        llm_provider="openrouter",
         openrouter_api_key="or-key",
         openrouter_api_url="https://openrouter.ai/api/v1/messages",
         openrouter_summary_model="anthropic/claude-sonnet-4.5",
@@ -48,6 +49,7 @@ def testresolve_provider_request_prefers_openrouter_when_key_is_present() -> Non
 
 def testresolve_provider_request_falls_back_to_anthropic() -> None:
     settings = SimpleNamespace(
+        llm_provider="openrouter",
         openrouter_api_key="",
         openrouter_api_url="https://openrouter.ai/api/v1/messages",
         openrouter_summary_model="anthropic/claude-sonnet-4.5",
@@ -69,6 +71,7 @@ def testresolve_provider_request_falls_back_to_anthropic() -> None:
 
 def testresolve_provider_request_requires_one_provider_key() -> None:
     settings = SimpleNamespace(
+        llm_provider="openrouter",
         openrouter_api_key="",
         openrouter_api_url="https://openrouter.ai/api/v1/messages",
         openrouter_summary_model="anthropic/claude-sonnet-4.5",

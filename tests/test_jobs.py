@@ -161,10 +161,47 @@ def test_process_job_runs_summary_analysis_and_gate(monkeypatch) -> None:
     monkeypatch.setattr(jobs_service, "update_job", fake_update_job)
     monkeypatch.setattr(jobs_service, "extract_document", fake_extract_document)
     monkeypatch.setattr(jobs_service, "generate_document_summary", fake_generate_document_summary)
+
+    async def fake_generate_short_description(**kwargs):
+        return "A candidate resume."
+
+    monkeypatch.setattr(
+        jobs_service, "generate_short_description", fake_generate_short_description
+    )
     monkeypatch.setattr(jobs_service, "analyze_document", fake_analyze_document)
     monkeypatch.setattr(jobs_service, "build_chunk_plan", fake_build_chunk_plan)
     monkeypatch.setattr(jobs_service, "upsert_document_record", fake_upsert_document_record)
     monkeypatch.setattr(jobs_service, "assemble_chunks", lambda **kwargs: [])
+
+    # Steps 3.5, 3.6, 7 and 8 call Claude. They are exercised by their own
+    # suites; here they are stubbed so this test covers the orchestration
+    # (summary -> analysis -> relevance gate -> plan -> store) in isolation.
+    async def fake_reclassify_heading_levels(**kwargs):
+        return kwargs.get("manifest")
+
+    async def fake_correct_tables_in_manifest(**kwargs):
+        return kwargs.get("manifest")
+
+    async def fake_enrich_chunks_with_image_descriptions(**kwargs):
+        return kwargs.get("chunks", [])
+
+    async def fake_generate_contextual_prefixes(**kwargs):
+        return kwargs.get("chunks", [])
+
+    monkeypatch.setattr(
+        jobs_service, "reclassify_heading_levels", fake_reclassify_heading_levels
+    )
+    monkeypatch.setattr(
+        jobs_service, "correct_tables_in_manifest", fake_correct_tables_in_manifest
+    )
+    monkeypatch.setattr(
+        jobs_service,
+        "enrich_chunks_with_image_descriptions",
+        fake_enrich_chunks_with_image_descriptions,
+    )
+    monkeypatch.setattr(
+        jobs_service, "generate_contextual_prefixes", fake_generate_contextual_prefixes
+    )
 
     async def fake_store_chunks(**kwargs):
         pass
